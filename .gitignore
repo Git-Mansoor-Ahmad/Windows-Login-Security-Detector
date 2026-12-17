@@ -1,0 +1,18 @@
+
+venv/
+__pycache__/
+*.py[cod]
+.env
+.streamlit/secrets.toml
+
+# Generated security reports
+reports/*.csv
+
+# Python environment files
+.python-version
+
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
