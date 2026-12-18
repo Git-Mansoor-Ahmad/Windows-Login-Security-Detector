@@ -1,5 +1,9 @@
 # Windows Login Security Detector
 
+**Live Demo:** https://windows-app-security-detector.streamlit.app/
+
+A Python-based Windows Security Event Log monitoring tool with authentication analysis, suspicious login detection, security alerts, and a Streamlit SOC dashboard.
+
 A Python and Streamlit-based security monitoring project that collects Windows Security authentication events, classifies login activity, detects suspicious authentication patterns, and displays the results in a dark SOC-style dashboard.
 
 **Designed & Developed by Mansoor Ahmad**  
