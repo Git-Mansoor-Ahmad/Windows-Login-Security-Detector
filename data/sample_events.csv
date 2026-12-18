@@ -1,0 +1,20 @@
+record_id,event_id,timestamp,username,logon_type,activity_type,status,source_ip,failure_reason,process_name
+10001,4624,2026-12-18T01:05:00Z,analyst_ali,2,Interactive Authentication,SUCCESS,127.0.0.1,-,C:\Windows\System32\winlogon.exe
+10002,4624,2026-12-18T01:06:10Z,SYSTEM,5,Service Authentication,SUCCESS,-,-,C:\Windows\System32\services.exe
+10003,4624,2026-12-18T01:12:00Z,fileshare_svc,3,Network Authentication,SUCCESS,192.0.2.15,-,C:\Windows\System32\lsass.exe
+10004,4800,2026-12-18T01:20:00Z,analyst_ali,-,Workstation Locked,INFO,-,-,-
+10005,4801,2026-12-18T01:25:00Z,analyst_ali,-,Workstation Unlocked,INFO,-,-,-
+10006,4624,2026-12-18T01:25:01Z,analyst_ali,7,Workstation Unlock-Related Authentication,SUCCESS,-,-,C:\Windows\System32\lsass.exe
+10007,4625,2026-12-18T01:30:00Z,Unknown,2,Failed Authentication,FAILED,127.0.0.1,%%2304,C:\Windows\System32\svchost.exe
+10008,4625,2026-12-18T02:00:10Z,admin_test,3,Failed Authentication,FAILED,203.0.113.45,%%2313,C:\Windows\System32\svchost.exe
+10009,4625,2026-12-18T02:00:45Z,admin_test,3,Failed Authentication,FAILED,203.0.113.45,%%2313,C:\Windows\System32\svchost.exe
+10010,4625,2026-12-18T02:01:20Z,admin_test,3,Failed Authentication,FAILED,203.0.113.45,%%2313,C:\Windows\System32\svchost.exe
+10011,4625,2026-12-18T02:01:55Z,admin_test,3,Failed Authentication,FAILED,203.0.113.45,%%2313,C:\Windows\System32\svchost.exe
+10012,4625,2026-12-18T02:02:30Z,admin_test,3,Failed Authentication,FAILED,203.0.113.45,%%2313,C:\Windows\System32\svchost.exe
+10013,4625,2026-12-18T02:15:00Z,rdp_operator,10,Failed Remote Desktop (RDP) Authentication,FAILED,198.51.100.77,%%2313,C:\Windows\System32\svchost.exe
+10014,4625,2026-12-18T02:15:40Z,rdp_operator,10,Failed Remote Desktop (RDP) Authentication,FAILED,198.51.100.77,%%2313,C:\Windows\System32\svchost.exe
+10015,4625,2026-12-18T02:16:20Z,rdp_operator,10,Failed Remote Desktop (RDP) Authentication,FAILED,198.51.100.77,%%2313,C:\Windows\System32\svchost.exe
+10016,4625,2026-12-18T03:00:00Z,finance_user,2,Failed Authentication,FAILED,192.0.2.88,%%2313,C:\Windows\System32\svchost.exe
+10017,4625,2026-12-18T03:01:00Z,finance_user,2,Failed Authentication,FAILED,192.0.2.88,%%2313,C:\Windows\System32\svchost.exe
+10018,4625,2026-12-18T03:02:00Z,finance_user,2,Failed Authentication,FAILED,192.0.2.88,%%2313,C:\Windows\System32\svchost.exe
+10019,4624,2026-12-18T03:03:15Z,finance_user,2,Interactive Authentication,SUCCESS,192.0.2.88,-,C:\Windows\System32\winlogon.exe

@@ -8,6 +8,11 @@ so they are easy to read and adjust.
 EVENTS_CSV_PATH = "reports/live_events.csv"
 ALERTS_CSV_PATH = "reports/security_alerts.csv"
 
+# Safe, simulated demo data committed in Git so the dashboard works out of the box
+# on GitHub clones and free Linux cloud hosting (e.g., Streamlit Community Cloud)
+SAMPLE_EVENTS_CSV_PATH = "data/sample_events.csv"
+SAMPLE_ALERTS_CSV_PATH = "data/sample_alerts.csv"
+
 # Windows Security Event IDs to monitor
 # 4624: Successful logon
 # 4625: Failed logon

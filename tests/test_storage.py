@@ -8,6 +8,8 @@ import os
 import tempfile
 import unittest
 
+from src.config import SAMPLE_ALERTS_CSV_PATH, SAMPLE_EVENTS_CSV_PATH
+from src.detector import run_all_detections
 from src.reporter import (
     load_alerts_csv,
     load_events_csv,
@@ -94,6 +96,16 @@ class TestCsvStorageAndDeduplication(unittest.TestCase):
             self.assertEqual(total, 1)
             self.assertEqual(len(loaded), 1)
             self.assertEqual(loaded[0]["alert_name"], alert["alert_name"])
+
+    def test_sample_demo_data_loads_and_triggers_expected_alerts(self):
+        events = load_events_csv(SAMPLE_EVENTS_CSV_PATH)
+        alerts = load_alerts_csv(SAMPLE_ALERTS_CSV_PATH)
+
+        self.assertGreater(len(events), 0)
+        self.assertGreater(len(alerts), 0)
+
+        recomputed = run_all_detections(events)
+        self.assertEqual(len(recomputed), len(alerts))
 
 
 if __name__ == "__main__":

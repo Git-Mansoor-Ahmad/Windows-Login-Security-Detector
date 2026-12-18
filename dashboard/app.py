@@ -26,6 +26,8 @@ from src.config import (  # noqa: E402
     FAILED_LOGIN_WINDOW_MINUTES,
     RDP_FAILED_THRESHOLD,
     RDP_WINDOW_MINUTES,
+    SAMPLE_ALERTS_CSV_PATH,
+    SAMPLE_EVENTS_CSV_PATH,
 )
 
 
@@ -148,12 +150,38 @@ def prepare_alerts_dataframe(df):
 
 
 # ============================================================
-# SIDEBAR CONTROLS & ANALYST NOTES
+# DATA SOURCE SELECTION & SIDEBAR CONTROLS
 # ============================================================
+
+local_events_file = resolve_path(EVENTS_CSV_PATH)
+local_alerts_file = resolve_path(ALERTS_CSV_PATH)
+sample_events_file = resolve_path(SAMPLE_EVENTS_CSV_PATH)
+sample_alerts_file = resolve_path(SAMPLE_ALERTS_CSV_PATH)
+
+has_local_events = os.path.isfile(local_events_file) and os.path.getsize(local_events_file) > 0
 
 with st.sidebar:
     st.header("SOC Controls")
-    auto_refresh = st.checkbox("Auto-refresh every 5 seconds", value=True)
+    data_mode = st.selectbox(
+        "Data Source",
+        [
+            "Auto (Local Logs if available, else Demo)",
+            "Simulated Demo Data",
+            "Local Collected Logs (reports/)",
+        ],
+    )
+
+    if data_mode == "Simulated Demo Data":
+        using_demo = True
+    elif data_mode == "Local Collected Logs (reports/)":
+        using_demo = False
+    else:
+        using_demo = not has_local_events
+
+    auto_refresh = st.checkbox(
+        "Auto-refresh every 5 seconds",
+        value=not using_demo,
+    )
     if auto_refresh:
         st_autorefresh(interval=5 * 1000, key="soc_dashboard_refresh")
 
@@ -181,8 +209,8 @@ with st.sidebar:
 # LOAD DATA
 # ============================================================
 
-events_file = resolve_path(EVENTS_CSV_PATH)
-alerts_file = resolve_path(ALERTS_CSV_PATH)
+events_file = sample_events_file if using_demo else local_events_file
+alerts_file = sample_alerts_file if using_demo else local_alerts_file
 
 events_df = prepare_events_dataframe(load_csv_safely(events_file))
 alerts_df = prepare_alerts_dataframe(load_csv_safely(alerts_file))
@@ -193,14 +221,25 @@ alerts_df = prepare_alerts_dataframe(load_csv_safely(alerts_file))
 # ============================================================
 
 st.title("🛡️ Windows Login Security Detector")
+source_badge = (
+    "Simulated Demo Data (Cloud / Preview Mode)"
+    if using_demo
+    else "Local Collected Windows Security Logs"
+)
 st.markdown(
     '<div class="soc-banner">'
-    "<strong>SOC Monitoring Dashboard</strong> &nbsp;|&nbsp; "
-    "Windows Security Event Analysis (4624, 4625, 4800, 4801) &nbsp;|&nbsp; "
+    f"<strong>SOC Monitoring Dashboard</strong> &nbsp;|&nbsp; "
+    f"Source: <strong>{source_badge}</strong> &nbsp;|&nbsp; "
     "Display Timezone: <strong>PKT (Asia/Karachi)</strong>"
     "</div>",
     unsafe_allow_html=True,
 )
+if using_demo:
+    st.info(
+        "Viewing **simulated demo events** so anyone can explore the dashboard immediately. "
+        "To monitor real Windows Security logs on your own PC, run `python -m src.live_collector` "
+        "in an Administrator PowerShell window."
+    )
 
 
 # ============================================================

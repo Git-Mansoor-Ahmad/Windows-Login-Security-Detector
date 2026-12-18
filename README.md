@@ -71,6 +71,10 @@ Windows-Login-Security-Detector/
 ├── dashboard/
 │   └── app.py
 │
+├── data/
+│   ├── sample_events.csv
+│   └── sample_alerts.csv
+│
 ├── reports/
 │   ├── live_events.csv
 │   └── security_alerts.csv
@@ -171,6 +175,12 @@ The collector monitors new authentication events and saves collected records and
 python main.py
 ```
 
+**Demo Mode (No Administrator Privileges Required):** Anyone who clones this project can test the full detection pipeline with simulated events:
+
+```powershell
+python main.py --demo
+```
+
 ### Terminal 2 — Start the Dashboard
 
 Open a second, normal PowerShell window and navigate to the project directory:
@@ -188,6 +198,19 @@ http://localhost:8501
 ```
 
 Open that address in your web browser to access the dashboard.
+
+If `reports/live_events.csv` does not exist yet (for example, on a fresh GitHub clone or on cloud hosting), the dashboard automatically opens in **Simulated Demo Data** mode using `data/sample_events.csv` and `data/sample_alerts.csv`.
+
+### Free Hosting on Streamlit Community Cloud
+
+Anyone can deploy this dashboard for free from GitHub:
+
+1. Push the repository to GitHub (`reports/*.csv` stays excluded by `.gitignore` so personal logs are never uploaded).
+2. Go to [share.streamlit.io](https://share.streamlit.io/) and sign in with GitHub.
+3. Click **New app**, choose your repository and branch (`main`), and set **Main file path** to `dashboard/app.py`.
+4. Click **Deploy**.
+
+> **Important Note on Cloud Hosting:** Cloud servers run Linux and cannot access your local Windows Security Event Log directly. `requirements.txt` uses `pywin32==312; sys_platform == "win32"` so Linux cloud deployments install cleanly and display the safe **Simulated Demo Data** (`data/sample_events.csv` and `data/sample_alerts.csv`). To monitor real Windows logs, run the collector locally on Windows.
 
 ## 9. Example Detection
 

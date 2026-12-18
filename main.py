@@ -1,10 +1,20 @@
 """
-One-shot batch scanner for Windows Login Security Detector.
+One-shot scanner for Windows Login Security Detector.
 Reads recent Windows Security events, saves them to CSV without duplicates,
 runs simple security detection rules, and prints a summary.
+
+Tip: Run `python main.py --demo` to test the full pipeline with simulated events
+(no Administrator privileges required).
 """
 
-from src.config import ALERTS_CSV_PATH, EVENTS_CSV_PATH, INITIAL_FETCH_LIMIT
+import sys
+
+from src.config import (
+    ALERTS_CSV_PATH,
+    EVENTS_CSV_PATH,
+    INITIAL_FETCH_LIMIT,
+    SAMPLE_EVENTS_CSV_PATH,
+)
 from src.detector import run_all_detections
 from src.log_reader import read_login_events
 from src.reporter import (
@@ -15,12 +25,18 @@ from src.reporter import (
 
 
 def main():
+    demo_mode = "--demo" in sys.argv
+
     print("=" * 60)
     print("  WINDOWS LOGIN SECURITY DETECTOR (ONE-SHOT SCAN)")
     print("=" * 60)
 
-    print("\n[1] Reading recent Windows Security events...")
-    recent_events = read_login_events(max_events=INITIAL_FETCH_LIMIT)
+    if demo_mode:
+        print("\n[1] Loading simulated demo events (Demo Mode)...")
+        recent_events = load_events_csv(SAMPLE_EVENTS_CSV_PATH)
+    else:
+        print("\n[1] Reading recent Windows Security events...")
+        recent_events = read_login_events(max_events=INITIAL_FETCH_LIMIT)
 
     if not recent_events:
         print("No new events retrieved (or Administrator privileges are needed).")
