@@ -1,118 +1,62 @@
-from src.activity_reporter import generate_activity_report
-from src.rdp_reporter import generate_rdp_report
-from src.reporter import generate_report
+"""
+One-shot batch scanner for Windows Login Security Detector.
+Reads recent Windows Security events, saves them to CSV without duplicates,
+runs simple security detection rules, and prints a summary.
+"""
+
+from src.config import ALERTS_CSV_PATH, EVENTS_CSV_PATH, INITIAL_FETCH_LIMIT
+from src.detector import run_all_detections
 from src.log_reader import read_login_events
-
-from src.detector import (
-    detect_repeated_failures,
-    detect_failed_rdp_logins,
-    detect_rdp_brute_force
+from src.reporter import (
+    load_events_csv,
+    save_alerts_to_csv,
+    save_events_to_csv,
 )
-
-from src.correlator import correlate_logins
-from src.correlation_reporter import generate_correlation_report
 
 
 def main():
+    print("=" * 60)
+    print("  WINDOWS LOGIN SECURITY DETECTOR (ONE-SHOT SCAN)")
+    print("=" * 60)
 
-    print("======================================")
-    print("     WINDOWS LOGIN SECURITY DETECTOR")
-    print("======================================")
+    print("\n[1] Reading recent Windows Security events...")
+    recent_events = read_login_events(max_events=INITIAL_FETCH_LIMIT)
 
-    # 1. Read Windows Security Logs
-    print("\n[1] Reading Windows Security Logs...")
+    if not recent_events:
+        print("No new events retrieved (or Administrator privileges are needed).")
+    else:
+        added_count = save_events_to_csv(recent_events, EVENTS_CSV_PATH)
+        print(f"Retrieved {len(recent_events)} events ({added_count} new events saved).")
 
-    all_events = read_login_events()
+    all_events = load_events_csv(EVENTS_CSV_PATH)
+    successful_count = sum(1 for item in all_events if item["event_id"] == 4624)
+    failed_count = sum(1 for item in all_events if item["event_id"] == 4625)
 
-    failed_events = [
-        event for event in all_events
-        if event["EventID"] == 4625
-    ]
+    print(f"Total stored events: {len(all_events)}")
+    print(f"Successful authentication events (4624): {successful_count}")
+    print(f"Failed authentication events (4625): {failed_count}")
 
-    successful_events = [
-        event for event in all_events
-        if event["EventID"] == 4624
-    ]
-
-    print("Total login events:", len(all_events))
-    print("Successful logins:", len(successful_events))
-    print("Failed logins:", len(failed_events))
-
-    # 2. Detect repeated failed logins
-    print("\n[2] Repeated Failed Login Analysis...")
-
-    alerts = detect_repeated_failures(failed_events)
+    print("\n[2] Running security detection rules...")
+    alerts = run_all_detections(all_events)
+    total_alerts = save_alerts_to_csv(alerts, ALERTS_CSV_PATH, merge_existing=True)
 
     if alerts:
+        print(f"\nGenerated {len(alerts)} alert(s) (total stored: {total_alerts}):")
         for alert in alerts:
-            print("\nSECURITY ALERT:", alert["alert"])
-            print("Severity:", alert["severity"])
-            print("Source IP:", alert["source_ip"])
-            print("Failed Attempts:", alert["failed_attempts"])
-            print("Time Window:", alert["time_window"])
+            print("-" * 60)
+            print(f"Alert:     {alert['alert_name']}")
+            print(f"Severity:  {alert['severity']}")
+            print(f"Username:  {alert['username']}")
+            print(f"Time(UTC): {alert['timestamp']}")
+            print(f"Reason:    {alert['reason']}")
+            print(f"Evidence:  {alert['evidence']}")
     else:
-        print("No repeated-login alert detected.")
+        print("No security alerts detected.")
 
-    # 3. Detect individual failed RDP logins
-    print("\n[3] Failed RDP Login Analysis...")
-
-    rdp_alerts = detect_failed_rdp_logins(failed_events)
-
-    if rdp_alerts:
-        for alert in rdp_alerts:
-            print("\nRDP SECURITY ALERT:", alert["alert"])
-            print("Severity:", alert["severity"])
-            print("Source IP:", alert["source_ip"])
-            print("Username:", alert["username"])
-            print("Time:", alert["time"])
-    else:
-        print("No failed RDP login attempts detected.")
-
-    # 4. Detect RDP brute-force activity
-    print("\n[4] RDP Brute-Force Analysis...")
-
-    rdp_brute_force_alerts = detect_rdp_brute_force(
-        failed_events
-    )
-
-    if rdp_brute_force_alerts:
-        for alert in rdp_brute_force_alerts:
-            print("\nHIGH SEVERITY ALERT:", alert["alert"])
-            print("Source IP:", alert["source_ip"])
-            print("Failed Attempts:", alert["failed_attempts"])
-            print("Time Window:", alert["time_window"])
-            print("Severity:", alert["severity"])
-    else:
-        print("No RDP brute-force activity detected.")
-
-    # 5. Correlate failed and successful logins
-    print("\n[5] Login Correlation Analysis...")
-
-    correlations = correlate_logins(all_events)
-
-    if correlations:
-        for finding in correlations:
-            print("\nCORRELATION FOUND")
-            print("Username:", finding["username"])
-            print("Finding:", finding["finding"])
-            print("Severity:", finding["severity"])
-            print("Failed Event Record ID:", finding["failed_record_id"])
-            print("Successful Event Record ID:", finding["successful_record_id"])
-    else:
-        print("No matching failed-then-successful login sequence found.")
-
-    # 6. Generate security reports
-    print("\n[6] Generating Security Reports...")
-
-    generate_report(failed_events, alerts)
-
-    generate_correlation_report(correlations)
-
-    generate_rdp_report(rdp_alerts)
-    generate_activity_report(all_events)
-    print("\n======================================")
-    print("          SCAN COMPLETED")
-    print("======================================")
+    print("\n[3] CSV Reports Ready:")
+    print(f"Events CSV: {EVENTS_CSV_PATH}")
+    print(f"Alerts CSV: {ALERTS_CSV_PATH}")
+    print("\nScan completed.")
 
 
 if __name__ == "__main__":

@@ -1,567 +1,452 @@
+"""
+Windows Login Security Detector - Dark SOC Dashboard (Streamlit).
+Reads authentication events and security alerts from CSV files
+and displays timestamps in Pakistan Standard Time (Asia/Karachi).
+"""
 
-import streamlit as st
-import pandas as pd
 import os
+import sys
+
+import pandas as pd
+import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
+# Ensure project root is on sys.path so imports work cleanly from any working directory
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from src.config import (  # noqa: E402
+    ALERTS_CSV_PATH,
+    CORRELATION_MIN_FAILURES,
+    CORRELATION_WINDOW_MINUTES,
+    DISPLAY_TIMEZONE,
+    EVENTS_CSV_PATH,
+    FAILED_LOGIN_THRESHOLD,
+    FAILED_LOGIN_WINDOW_MINUTES,
+    RDP_FAILED_THRESHOLD,
+    RDP_WINDOW_MINUTES,
+)
+
+
+# ============================================================
+# PAGE SETUP & DARK SOC STYLING
+# ============================================================
+
 st.set_page_config(
-    page_title="Windows Login Security Dashboard",
+    page_title="Windows Login Security Detector",
     page_icon="🛡️",
-    layout="wide"
+    layout="wide",
 )
 
-# Automatically refresh dashboard every 30 seconds
-st_autorefresh(
-    interval=30 * 1000,
-    key="dashboard_refresh"
+st.markdown(
+    """
+    <style>
+        .stApp {
+            background-color: #0B0F19;
+            color: #E2E8F0;
+        }
+        div[data-testid="stMetric"] {
+            background-color: #131A29;
+            border: 1px solid #1E293B;
+            border-radius: 10px;
+            padding: 14px 18px;
+        }
+        div[data-testid="stMetricLabel"] {
+            color: #94A3B8;
+            font-size: 0.9rem;
+        }
+        div[data-testid="stMetricValue"] {
+            color: #F8FAFC;
+            font-weight: 700;
+        }
+        .soc-banner {
+            background-color: #131A29;
+            border-left: 4px solid #38BDF8;
+            padding: 12px 16px;
+            border-radius: 6px;
+            margin-bottom: 16px;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
-st.title("Windows Login Security Dashboard")
-st.caption("SOC Analyst Monitoring Interface")
 
-# Report paths
-security_file = "reports/security_report.csv"
-correlation_file = "reports/login_correlations.csv"
-rdp_file = "reports/rdp_alerts.csv"
-activity_file = "reports/login_activity.csv"
-human_activity_file = "reports/human_login_activity.csv"
+# ============================================================
+# HELPER FUNCTIONS
+# ============================================================
 
-
-# Load CSV reports
-def load_report(file_path):
-    if os.path.exists(file_path):
-        try:
-            return pd.read_csv(file_path)
-        except pd.errors.EmptyDataError:
-            return pd.DataFrame()
-    return pd.DataFrame()
+def resolve_path(relative_path):
+    """Build an absolute path inside the project directory."""
+    if os.path.isabs(relative_path):
+        return relative_path
+    return os.path.join(PROJECT_ROOT, relative_path)
 
 
-# Load reports
-security_df = load_report(security_file)
-correlation_df = load_report(correlation_file)
-rdp_df = load_report(rdp_file)
-activity_df = load_report(activity_file)
-human_activity_df = load_report(human_activity_file)
+def load_csv_safely(file_path):
+    """Load a CSV file into a Pandas DataFrame without crashing on missing or empty files."""
+    if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
+        return pd.DataFrame()
+
+    try:
+        return pd.read_csv(file_path)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, OSError):
+        return pd.DataFrame()
 
 
-# Calculate login statistics
-total_events = len(activity_df)
-successful_logins = 0
-failed_logins = 0
-
-if not activity_df.empty and "EventID" in activity_df.columns:
-    event_ids = pd.to_numeric(activity_df["EventID"], errors="coerce")
-    successful_logins = int((event_ids == 4624).sum())
-    failed_logins = int((event_ids == 4625).sum())
+def convert_utc_to_pkt(series):
+    """Convert a Pandas series of UTC timestamps to Pakistan Standard Time (Asia/Karachi)."""
+    parsed = pd.to_datetime(series, errors="coerce", utc=True)
+    return parsed.dt.tz_convert(DISPLAY_TIMEZONE)
 
 
-# Calculate human-oriented login statistics
-human_total = len(human_activity_df)
-human_successful = 0
-human_failed = 0
+def _safe_text_series(df, column, default):
+    """Return a clean string Series even if a column is missing from the CSV."""
+    if column in df.columns:
+        return df[column].fillna(default).astype(str)
+    return pd.Series([default] * len(df), index=df.index, dtype="object")
 
-if not human_activity_df.empty and "EventID" in human_activity_df.columns:
-    human_event_ids = pd.to_numeric(
-        human_activity_df["EventID"], errors="coerce"
+
+def prepare_events_dataframe(df):
+    """Clean and standardize event columns for dashboard display."""
+    if df.empty:
+        return df
+
+    clean_df = df.copy()
+    raw_event_ids = clean_df["event_id"] if "event_id" in clean_df.columns else pd.Series([None] * len(clean_df), index=clean_df.index)
+    raw_timestamps = clean_df["timestamp"] if "timestamp" in clean_df.columns else pd.Series([""] * len(clean_df), index=clean_df.index)
+
+    clean_df["event_id"] = pd.to_numeric(raw_event_ids, errors="coerce")
+    clean_df["timestamp_pkt"] = convert_utc_to_pkt(raw_timestamps)
+    clean_df["username"] = _safe_text_series(clean_df, "username", "Unknown")
+    clean_df["logon_type"] = _safe_text_series(clean_df, "logon_type", "-")
+    clean_df["activity_type"] = _safe_text_series(clean_df, "activity_type", "Unknown")
+    clean_df["status"] = _safe_text_series(clean_df, "status", "UNKNOWN").str.upper()
+    clean_df["source_ip"] = _safe_text_series(clean_df, "source_ip", "-")
+    clean_df["failure_reason"] = _safe_text_series(clean_df, "failure_reason", "-")
+
+    return clean_df.sort_values("timestamp_pkt", ascending=False, na_position="last")
+
+
+def prepare_alerts_dataframe(df):
+    """Clean and standardize alert columns for dashboard display."""
+    if df.empty:
+        return df
+
+    clean_df = df.copy()
+    raw_timestamps = clean_df["timestamp"] if "timestamp" in clean_df.columns else pd.Series([""] * len(clean_df), index=clean_df.index)
+
+    clean_df["timestamp_pkt"] = convert_utc_to_pkt(raw_timestamps)
+    clean_df["alert_name"] = _safe_text_series(clean_df, "alert_name", "Security Alert")
+    clean_df["severity"] = _safe_text_series(clean_df, "severity", "Medium")
+    clean_df["username"] = _safe_text_series(clean_df, "username", "Unknown")
+    clean_df["reason"] = _safe_text_series(clean_df, "reason", "")
+    clean_df["evidence"] = _safe_text_series(clean_df, "evidence", "")
+
+    return clean_df.sort_values("timestamp_pkt", ascending=False, na_position="last")
+
+
+# ============================================================
+# SIDEBAR CONTROLS & ANALYST NOTES
+# ============================================================
+
+with st.sidebar:
+    st.header("SOC Controls")
+    auto_refresh = st.checkbox("Auto-refresh every 5 seconds", value=True)
+    if auto_refresh:
+        st_autorefresh(interval=5 * 1000, key="soc_dashboard_refresh")
+
+    if st.button("Refresh Now", width="stretch"):
+        st.rerun()
+
+    st.divider()
+    st.subheader("Active Detection Rules")
+    st.markdown(
+        f"- **Repeated Failures:** {FAILED_LOGIN_THRESHOLD}+ failed attempts for the same username or source IP within {FAILED_LOGIN_WINDOW_MINUTES} min (`High`)\n"
+        f"- **Suspicious RDP:** {RDP_FAILED_THRESHOLD}+ failed RDP attempts within {RDP_WINDOW_MINUTES} min (`Medium`/`High`)\n"
+        f"- **Failure -> Success:** {CORRELATION_MIN_FAILURES}+ failed attempts followed by success within {CORRELATION_WINDOW_MINUTES} min (`Medium`/`High`)"
     )
-    human_successful = int((human_event_ids == 4624).sum())
-    human_failed = int((human_event_ids == 4625).sum())
+
+    st.divider()
+    st.subheader("Analyst Notes")
+    st.caption(
+        "• Timestamps are stored in UTC and displayed in Pakistan Standard Time (PKT, UTC+5).\n"
+        "• Event ID 4624 includes system, service, network, and unlock events—not every 4624 is a separate human login.\n"
+        "• Local or incomplete Windows events may show `Unknown` username or `-` / `127.0.0.1` for source IP."
+    )
 
 
-# Calculate alert statistics
-total_correlations = len(correlation_df)
-total_rdp_alerts = len(rdp_df)
-total_failed = len(security_df)
+# ============================================================
+# LOAD DATA
+# ============================================================
 
-high_alerts = 0
+events_file = resolve_path(EVENTS_CSV_PATH)
+alerts_file = resolve_path(ALERTS_CSV_PATH)
 
-for df in [security_df, rdp_df, correlation_df]:
-    if not df.empty and "Severity" in df.columns:
-        high_alerts += int(
-            (df["Severity"].astype(str).str.lower() == "high").sum()
-        )
+events_df = prepare_events_dataframe(load_csv_safely(events_file))
+alerts_df = prepare_alerts_dataframe(load_csv_safely(alerts_file))
 
 
-# Security Overview
-st.subheader("Security Overview")
+# ============================================================
+# HEADER
+# ============================================================
+
+st.title("🛡️ Windows Login Security Detector")
+st.markdown(
+    '<div class="soc-banner">'
+    "<strong>SOC Monitoring Dashboard</strong> &nbsp;|&nbsp; "
+    "Windows Security Event Analysis (4624, 4625, 4800, 4801) &nbsp;|&nbsp; "
+    "Display Timezone: <strong>PKT (Asia/Karachi)</strong>"
+    "</div>",
+    unsafe_allow_html=True,
+)
+
+
+# ============================================================
+# A. OVERVIEW
+# ============================================================
+
+st.subheader("A. Overview")
+
+total_events = len(events_df)
+successful_auth_events = (
+    int((events_df["event_id"] == 4624).sum()) if not events_df.empty else 0
+)
+failed_auth_events = (
+    int((events_df["event_id"] == 4625).sum()) if not events_df.empty else 0
+)
+total_alerts = len(alerts_df)
 
 col1, col2, col3, col4 = st.columns(4)
+col1.metric("Total Authentication Events", total_events)
+col2.metric("Successful Authentication Events", successful_auth_events)
+col3.metric("Failed Authentication Events", failed_auth_events)
+col4.metric("Security Alerts", total_alerts)
 
-col1.metric("Total Login Events", total_events)
-col2.metric("Successful Logins", successful_logins)
-col3.metric("Failed Logins", failed_logins)
-col4.metric("High Severity Findings", high_alerts)
-
-st.divider()
-
-
-# Login Activity Analysis
-st.subheader("Login Activity Analysis")
-
-login_counts = pd.DataFrame(
-    {"Events": [successful_logins, failed_logins]},
-    index=["Successful Logins", "Failed Logins"]
+st.caption(
+    "Note: 'Successful Authentication Events' counts Windows Event ID 4624 records "
+    "(which include interactive, network, service, unlock, and RDP authentications), "
+    "not necessarily unique human logins."
 )
 
-st.bar_chart(login_counts)
-
 st.divider()
 
 
-# Login Activity Trend
-st.subheader("Login Activity Trend")
+# ============================================================
+# B. AUTHENTICATION MONITORING
+# ============================================================
 
-if not activity_df.empty and "TimeCreated" in activity_df.columns:
+st.subheader("B. Authentication Monitoring")
 
-    trend_df = activity_df.copy()
-
-    trend_df["TimeCreated"] = pd.to_datetime(
-        trend_df["TimeCreated"],
-        errors="coerce"
+if events_df.empty:
+    st.info(
+        "No authentication events found yet. Start the collector in an Administrator "
+        "PowerShell window (`python -m src.live_collector` or `python main.py`)."
     )
+else:
+    filter_col1, filter_col2, filter_col3 = st.columns(3)
 
-    trend_df = trend_df.dropna(subset=["TimeCreated"])
+    status_options = ["All"] + sorted(events_df["status"].dropna().unique().tolist())
+    selected_status = filter_col1.selectbox("Filter by Status", status_options)
 
-    trend_df["EventID"] = pd.to_numeric(
-        trend_df["EventID"],
-        errors="coerce"
-    )
+    activity_options = ["All"] + sorted(events_df["activity_type"].dropna().unique().tolist())
+    selected_activity = filter_col2.selectbox("Filter by Activity Classification", activity_options)
 
-    trend_df["Login Result"] = trend_df["EventID"].map({
-        4624: "Successful Logins",
-        4625: "Failed Logins"
+    username_options = ["All"] + sorted(events_df["username"].dropna().unique().tolist())
+    selected_username = filter_col3.selectbox("Filter by Username", username_options)
+
+    filtered_events = events_df.copy()
+    if selected_status != "All":
+        filtered_events = filtered_events[filtered_events["status"] == selected_status]
+    if selected_activity != "All":
+        filtered_events = filtered_events[filtered_events["activity_type"] == selected_activity]
+    if selected_username != "All":
+        filtered_events = filtered_events[filtered_events["username"] == selected_username]
+
+    st.write(f"Showing {min(len(filtered_events), 100)} of {len(filtered_events)} matching events")
+
+    display_events = filtered_events[[
+        "event_id",
+        "username",
+        "logon_type",
+        "activity_type",
+        "source_ip",
+        "status",
+        "timestamp_pkt",
+    ]].rename(columns={
+        "event_id": "Event ID",
+        "username": "Username",
+        "logon_type": "Logon Type",
+        "activity_type": "Classification",
+        "source_ip": "Source IP",
+        "status": "Status",
+        "timestamp_pkt": "Timestamp (PKT)",
     })
 
-    trend_df = trend_df.dropna(subset=["Login Result"])
+    st.dataframe(
+        display_events.head(100),
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Timestamp (PKT)": st.column_config.DatetimeColumn(
+                "Timestamp (PKT)",
+                format="YYYY-MM-DD HH:mm:ss",
+            )
+        },
+    )
 
-    if not trend_df.empty:
+st.divider()
 
-        trend_df["Hour"] = trend_df["TimeCreated"].dt.floor("h")
 
-        trend_counts = (
-            trend_df.groupby(["Hour", "Login Result"])
+# ============================================================
+# C. SECURITY ANALYTICS
+# ============================================================
+
+st.subheader("C. Security Analytics")
+
+if events_df.empty:
+    st.info("Analytics charts will appear once authentication events are collected.")
+else:
+    chart_col1, chart_col2 = st.columns(2)
+
+    with chart_col1:
+        st.markdown("**Successful vs. Failed Authentication Events**")
+        outcome_df = pd.DataFrame(
+            {"Events": [successful_auth_events, failed_auth_events]},
+            index=["Successful (4624)", "Failed (4625)"],
+        )
+        st.bar_chart(outcome_df)
+
+    with chart_col2:
+        st.markdown("**Authentication Classification Distribution**")
+        classification_counts = (
+            events_df["activity_type"]
+            .value_counts()
+            .to_frame(name="Events")
+        )
+        st.bar_chart(classification_counts)
+
+    st.markdown("**Authentication Activity Over Time (PKT)**")
+    trend_df = events_df[events_df["event_id"].isin([4624, 4625])].dropna(subset=["timestamp_pkt"]).copy()
+
+    if trend_df.empty:
+        st.info("No timestamped 4624/4625 events available for timeline chart.")
+    else:
+        trend_df["Hour (PKT)"] = trend_df["timestamp_pkt"].dt.floor("h")
+        trend_df["Outcome"] = trend_df["event_id"].map({
+            4624: "Successful (4624)",
+            4625: "Failed (4625)",
+        })
+        hourly_counts = (
+            trend_df.groupby(["Hour (PKT)", "Outcome"])
             .size()
             .unstack(fill_value=0)
+            .reindex(columns=["Successful (4624)", "Failed (4625)"], fill_value=0)
         )
+        st.line_chart(hourly_counts)
 
-        trend_counts = trend_counts.reindex(
-            columns=["Successful Logins", "Failed Logins"],
-            fill_value=0
+    with st.expander("View Logon Type Breakdown"):
+        logon_summary = (
+            events_df.groupby(["logon_type", "activity_type"])
+            .size()
+            .reset_index(name="Event Count")
+            .sort_values("Event Count", ascending=False)
+            .rename(columns={"logon_type": "Logon Type", "activity_type": "Classification"})
         )
-
-        st.line_chart(trend_counts)
-
-        st.caption(
-            "Shows the number of successful and failed login events "
-            "grouped by hour."
-        )
-
-    else:
-        st.info("No valid login trend data available.")
-
-else:
-    st.info("No timestamp data available for login trends.")
+        st.dataframe(logon_summary, width="stretch", hide_index=True)
 
 st.divider()
 
 
-# Human Login Overview
-st.subheader("Human Login Overview")
+# ============================================================
+# D. SECURITY ALERTS
+# ============================================================
 
-col1, col2, col3 = st.columns(3)
+st.subheader("D. Security Alerts")
 
-col1.metric("Human Login Events", human_total)
-col2.metric("Successful Human Logins", human_successful)
-col3.metric("Failed Human Logins", human_failed)
-
-st.caption(
-    "Includes Logon Types 2, 7, 10 and 11. "
-    "This is an operational filter, not proof that every event "
-    "represents a human user."
-)
-
-st.divider()
-
-
-# Detection Summary
-st.subheader("Detection Summary")
-
-col1, col2, col3 = st.columns(3)
-
-col1.metric("Failed Login Report Records", total_failed)
-col2.metric("RDP Alerts", total_rdp_alerts)
-col3.metric("Login Correlations", total_correlations)
-
-st.divider()
-
-
-# Alert Severity Analysis
-st.subheader("Alert Severity Distribution")
-
-severity_data = []
-
-for df in [security_df, rdp_df, correlation_df]:
-    if not df.empty and "Severity" in df.columns:
-        severity_data.extend(
-            df["Severity"].dropna().astype(str).tolist()
-        )
-
-if severity_data:
-    severity_counts = pd.Series(severity_data).value_counts()
-    severity_chart = severity_counts.to_frame(name="Findings")
-    st.bar_chart(severity_chart)
-else:
-    st.info("No severity findings available.")
-
-
-# Login Type Analysis
-st.subheader("Login Type Analysis")
-
-if not activity_df.empty and "LogonType" in activity_df.columns:
-
-    logon_type_counts = (
-        activity_df["LogonType"]
-        .fillna("Unknown")
-        .astype(str)
-        .value_counts()
+if alerts_df.empty:
+    st.info(
+        "No security alerts generated yet. Alerts appear here when detection thresholds "
+        "are triggered (for example, 5+ failed attempts within 5 minutes or suspicious RDP activity)."
     )
-
-    st.bar_chart(
-        logon_type_counts.to_frame(name="Login Events")
-    )
-
-    logon_type_names = {
-        "2": "Interactive Login",
-        "3": "Network Login",
-        "4": "Batch Login",
-        "5": "Service Login",
-        "7": "Unlock",
-        "8": "Network Cleartext",
-        "9": "New Credentials",
-        "10": "Remote Interactive (RDP)",
-        "11": "Cached Interactive"
-    }
-
-    details = logon_type_counts.rename_axis(
-        "Logon Type"
-    ).reset_index(name="Events")
-
-    details["Description"] = details["Logon Type"].map(
-        logon_type_names
-    ).fillna("Other / Unknown")
-
-    st.dataframe(details, width="stretch")
-
 else:
-    st.info("No login type data available.")
+    high_count = int((alerts_df["severity"].str.lower() == "high").sum())
+    medium_count = int((alerts_df["severity"].str.lower() == "medium").sum())
 
-st.divider()
+    alert_c1, alert_c2 = st.columns(2)
+    alert_c1.metric("High Severity Alerts", high_count)
+    alert_c2.metric("Medium Severity Alerts", medium_count)
 
-
-# Human Login Activity
-st.subheader("Human Login Activity")
-
-if not human_activity_df.empty:
-
-    human_display = human_activity_df.copy()
-
-    if "TimeCreated" in human_display.columns:
-        human_display["TimeCreated"] = pd.to_datetime(
-            human_display["TimeCreated"],
-            errors="coerce"
-        )
-
-        human_display = human_display.sort_values(
-            "TimeCreated",
-            ascending=False
-        )
-
-    st.write(f"Human login records: {len(human_display)}")
+    display_alerts = alerts_df[[
+        "alert_name",
+        "severity",
+        "username",
+        "reason",
+        "timestamp_pkt",
+        "evidence",
+    ]].rename(columns={
+        "alert_name": "Alert Name",
+        "severity": "Severity",
+        "username": "Username",
+        "reason": "Detection Reason",
+        "timestamp_pkt": "Timestamp (PKT)",
+        "evidence": "Related Event Evidence",
+    })
 
     st.dataframe(
-        human_display.head(50),
-        width="stretch"
-    )
-
-else:
-    st.info("No human login activity records available.")
-
-st.divider()
-
-
-# Login Investigation Timeline
-st.subheader("Login Investigation Timeline")
-
-if not human_activity_df.empty:
-
-    timeline_df = human_activity_df.copy()
-
-    # Convert timestamps
-    timeline_df["TimeCreated"] = pd.to_datetime(
-        timeline_df["TimeCreated"],
-        errors="coerce"
-    )
-
-    timeline_df = timeline_df.dropna(
-        subset=["TimeCreated"]
-    )
-
-    # Sort newest first
-    timeline_df = timeline_df.sort_values(
-        "TimeCreated",
-        ascending=False
-    )
-
-    # Map login results
-    timeline_df["Login Result"] = (
-        pd.to_numeric(timeline_df["EventID"], errors="coerce")
-        .map({
-            4624: "Successful Login",
-            4625: "Failed Login"
-        })
-        .fillna("Other Event")
-    )
-
-    # Username filter
-    if "TargetUserName" in timeline_df.columns:
-
-        usernames = sorted(
-            timeline_df["TargetUserName"]
-            .fillna("Unknown")
-            .astype(str)
-            .unique()
-            .tolist()
-        )
-
-        selected_username = st.selectbox(
-            "Filter by Username",
-            ["All"] + usernames,
-            key="timeline_username"
-        )
-
-        if selected_username != "All":
-            timeline_df = timeline_df[
-                timeline_df["TargetUserName"]
-                .fillna("Unknown")
-                .astype(str) == selected_username
-            ]
-
-    # Login result filter
-    result_options = ["All"] + sorted(
-        timeline_df["Login Result"].dropna().unique().tolist()
-    )
-
-    selected_result = st.selectbox(
-        "Filter by Login Result",
-        result_options,
-        key="timeline_result"
-    )
-
-    if selected_result != "All":
-        timeline_df = timeline_df[
-            timeline_df["Login Result"] == selected_result
-        ]
-
-    # Logon type filter
-    if "LogonType" in timeline_df.columns:
-
-        logon_options = ["All"] + sorted(
-            timeline_df["LogonType"]
-            .fillna("Unknown")
-            .astype(str)
-            .unique()
-            .tolist()
-        )
-
-        selected_logon = st.selectbox(
-            "Filter by Logon Type",
-            logon_options,
-            key="timeline_logon_type"
-        )
-
-        if selected_logon != "All":
-            timeline_df = timeline_df[
-                timeline_df["LogonType"]
-                .fillna("Unknown")
-                .astype(str) == selected_logon
-            ]
-
-    st.write(f"Matching Timeline Events: {len(timeline_df)}")
-
-    timeline_columns = [
-        "TimeCreated",
-        "TargetUserName",
-        "EventID",
-        "LogonType",
-        "IpAddress",
-        "Login Result"
-    ]
-
-    timeline_columns = [
-        column for column in timeline_columns
-        if column in timeline_df.columns
-    ]
-
-    # Prepare filtered timeline
-    timeline_export = timeline_df[timeline_columns]
-
-    # CSV download button
-    csv_data = timeline_export.to_csv(
-        index=False
-    ).encode("utf-8")
-
-    st.download_button(
-        label="Download Timeline Report (CSV)",
-        data=csv_data,
-        file_name="login_investigation_timeline.csv",
-        mime="text/csv",
-        key="download_timeline"
-    )
-
-    # Display timeline
-    st.dataframe(
-        timeline_export,
+        display_alerts,
         width="stretch",
-        hide_index=True
+        hide_index=True,
+        column_config={
+            "Timestamp (PKT)": st.column_config.DatetimeColumn(
+                "Timestamp (PKT)",
+                format="YYYY-MM-DD HH:mm:ss",
+            )
+        },
     )
-
-else:
-    st.info("No login events available for the timeline.")
+    st.caption(
+        "Alerts indicate suspicious authentication patterns for analyst investigation "
+        "and do not independently confirm an attack."
+    )
 
 st.divider()
 
 
-# Recent Security Activity with Interactive Filters
-st.subheader("Recent Security Activity")
+# ============================================================
+# E. REPORTS
+# ============================================================
 
-if not activity_df.empty:
+st.subheader("E. Reports")
 
-    filtered_activity = activity_df.copy()
+rep_col1, rep_col2 = st.columns(2)
 
-    # Event ID filter
-    if "EventID" in filtered_activity.columns:
-        event_options = ["All"] + sorted(
-            filtered_activity["EventID"]
-            .dropna()
-            .astype(str)
-            .unique()
-            .tolist()
+with rep_col1:
+    if events_df.empty:
+        st.info("Authentication events CSV is empty or missing.")
+    else:
+        events_csv_bytes = events_df.drop(columns=["timestamp_pkt"], errors="ignore").to_csv(
+            index=False
+        ).encode("utf-8")
+        st.download_button(
+            label="Download Authentication Events (CSV)",
+            data=events_csv_bytes,
+            file_name="authentication_events.csv",
+            mime="text/csv",
+            key="download_events_csv",
         )
 
-        selected_event = st.selectbox(
-            "Filter by Event ID",
-            event_options,
-            key="recent_event"
+with rep_col2:
+    if alerts_df.empty:
+        st.info("Security alerts CSV is empty or missing.")
+    else:
+        alerts_csv_bytes = alerts_df.drop(columns=["timestamp_pkt"], errors="ignore").to_csv(
+            index=False
+        ).encode("utf-8")
+        st.download_button(
+            label="Download Security Alerts (CSV)",
+            data=alerts_csv_bytes,
+            file_name="security_alerts.csv",
+            mime="text/csv",
+            key="download_alerts_csv",
         )
-
-        if selected_event != "All":
-            filtered_activity = filtered_activity[
-                filtered_activity["EventID"].astype(str) == selected_event
-            ]
-
-    # Username filter
-    if "TargetUserName" in filtered_activity.columns:
-        username_options = ["All"] + sorted(
-            filtered_activity["TargetUserName"]
-            .fillna("Unknown")
-            .astype(str)
-            .unique()
-            .tolist()
-        )
-
-        selected_username = st.selectbox(
-            "Filter by Username",
-            username_options,
-            key="recent_username"
-        )
-
-        if selected_username != "All":
-            filtered_activity = filtered_activity[
-                filtered_activity["TargetUserName"]
-                .fillna("Unknown")
-                .astype(str) == selected_username
-            ]
-
-    # Logon Type filter
-    if "LogonType" in filtered_activity.columns:
-        logon_options = ["All"] + sorted(
-            filtered_activity["LogonType"]
-            .fillna("Unknown")
-            .astype(str)
-            .unique()
-            .tolist()
-        )
-
-        selected_logon = st.selectbox(
-            "Filter by Logon Type",
-            logon_options,
-            key="recent_logon_type"
-        )
-
-        if selected_logon != "All":
-            filtered_activity = filtered_activity[
-                filtered_activity["LogonType"]
-                .fillna("Unknown")
-                .astype(str) == selected_logon
-            ]
-
-    # Sort by latest activity
-    if "TimeCreated" in filtered_activity.columns:
-        filtered_activity["TimeCreated"] = pd.to_datetime(
-            filtered_activity["TimeCreated"],
-            errors="coerce"
-        )
-
-        filtered_activity = filtered_activity.sort_values(
-            "TimeCreated",
-            ascending=False
-        )
-
-    st.write(f"Matching Events: {len(filtered_activity)}")
-
-    st.dataframe(
-        filtered_activity.head(50),
-        width="stretch"
-    )
-
-else:
-    st.info("No login activity records available.")
-
-st.divider()
-
-
-# Failed Login Report
-st.subheader("Failed Login Security Report")
-
-if not security_df.empty:
-    st.dataframe(security_df, width="stretch")
-else:
-    st.info("No failed login records available.")
-
-
-# RDP Security Report
-st.subheader("RDP Security Alerts")
-
-if not rdp_df.empty:
-    st.dataframe(rdp_df, width="stretch")
-else:
-    st.info("No RDP alerts available.")
-
-
-# Login Correlation Report
-st.subheader("Login Correlation Findings")
-
-if not correlation_df.empty:
-    st.dataframe(correlation_df, width="stretch")
-else:
-    st.info("No login correlation findings available.")
-
-
-# Manual Refresh
-if st.button("Refresh Dashboard"):
-    st.rerun()
-
-st.caption(
-    "Data source: Windows Login Security Detector CSV reports."
-)
