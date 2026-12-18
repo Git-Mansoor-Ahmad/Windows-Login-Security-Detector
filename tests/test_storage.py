@@ -4,10 +4,12 @@ and duplicate event/alert prevention.
 Uses temporary directories so real reports/ files are never modified.
 """
 
+import io
 import os
 import tempfile
 import unittest
 
+from dashboard.app import analyze_uploaded_csv
 from src.config import SAMPLE_ALERTS_CSV_PATH, SAMPLE_EVENTS_CSV_PATH
 from src.detector import run_all_detections
 from src.reporter import (
@@ -106,6 +108,21 @@ class TestCsvStorageAndDeduplication(unittest.TestCase):
 
         recomputed = run_all_detections(events)
         self.assertEqual(len(recomputed), len(alerts))
+
+    def test_analyze_uploaded_csv_in_memory(self):
+        with open(SAMPLE_EVENTS_CSV_PATH, "rb") as file:
+            raw_bytes = file.read()
+
+        events_df, alerts_df, error = analyze_uploaded_csv(io.BytesIO(raw_bytes))
+        self.assertIsNone(error)
+        self.assertEqual(len(events_df), 19)
+        self.assertEqual(len(alerts_df), 3)
+
+        # Empty CSV should return an informative error without crashing
+        empty_ev, empty_al, empty_err = analyze_uploaded_csv(io.BytesIO(b""))
+        self.assertTrue(empty_ev.empty)
+        self.assertTrue(empty_al.empty)
+        self.assertIsNotNone(empty_err)
 
 
 if __name__ == "__main__":

@@ -210,7 +210,7 @@ Anyone can deploy this dashboard for free from GitHub:
 3. Click **New app**, choose your repository and branch (`main`), and set **Main file path** to `dashboard/app.py`.
 4. Click **Deploy**.
 
-> **Important Note on Cloud Hosting:** Cloud servers run Linux and cannot access your local Windows Security Event Log directly. `requirements.txt` uses `pywin32==312; sys_platform == "win32"` so Linux cloud deployments install cleanly and display the safe **Simulated Demo Data** (`data/sample_events.csv` and `data/sample_alerts.csv`). To monitor real Windows logs, run the collector locally on Windows.
+> **Important Note on Cloud Hosting:** Cloud servers run Linux and cannot access your local Windows Security Event Log directly. `requirements.txt` uses `pywin32==312; sys_platform == "win32"` so Linux cloud deployments install cleanly and display the safe **Simulated Demo Data** (`data/sample_events.csv` and `data/sample_alerts.csv`). Users can also choose **Upload CSV (Analyze Online)** in the dashboard sidebar to analyze their own collected `live_events.csv` in memory without saving logs to the server. To monitor live Windows logs continuously, run the collector locally on Windows.
 
 ## 9. Example Detection
 

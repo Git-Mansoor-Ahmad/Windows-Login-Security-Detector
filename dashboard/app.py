@@ -29,6 +29,8 @@ from src.config import (  # noqa: E402
     SAMPLE_ALERTS_CSV_PATH,
     SAMPLE_EVENTS_CSV_PATH,
 )
+from src.detector import run_all_detections  # noqa: E402
+from src.log_reader import normalize_event  # noqa: E402
 
 
 # ============================================================
@@ -149,6 +151,33 @@ def prepare_alerts_dataframe(df):
     return clean_df.sort_values("timestamp_pkt", ascending=False, na_position="last")
 
 
+def analyze_uploaded_csv(uploaded_file):
+    """
+    Read an uploaded events CSV in memory, normalize events,
+    and run detection rules without saving anything to disk.
+    Returns (events_df, alerts_df, error_message).
+    """
+    if uploaded_file is None:
+        return pd.DataFrame(), pd.DataFrame(), None
+
+    try:
+        raw_df = pd.read_csv(uploaded_file)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, OSError):
+        return pd.DataFrame(), pd.DataFrame(), "Could not parse the uploaded CSV file. Please upload a valid events CSV."
+
+    if raw_df.empty:
+        return pd.DataFrame(), pd.DataFrame(), "The uploaded CSV file contains no rows."
+
+    # Normalize each row so detection rules work on both current and legacy event CSVs
+    normalized_rows = [normalize_event(row) for row in raw_df.to_dict(orient="records")]
+    events_out = prepare_events_dataframe(pd.DataFrame(normalized_rows))
+
+    generated_alerts = run_all_detections(normalized_rows)
+    alerts_out = prepare_alerts_dataframe(pd.DataFrame(generated_alerts))
+
+    return events_out, alerts_out, None
+
+
 # ============================================================
 # DATA SOURCE SELECTION & SIDEBAR CONTROLS
 # ============================================================
@@ -165,22 +194,34 @@ with st.sidebar:
     data_mode = st.selectbox(
         "Data Source",
         [
-            "Auto (Local Logs if available, else Demo)",
+            "Auto (Local or Demo)",
             "Simulated Demo Data",
-            "Local Collected Logs (reports/)",
+            "Upload CSV (Analyze Online)",
+            "Local Collected Logs",
         ],
     )
 
+    uploaded_csv_file = None
+    if data_mode == "Upload CSV (Analyze Online)":
+        uploaded_csv_file = st.file_uploader(
+            "Upload live_events.csv",
+            type=["csv"],
+            help="Analyzed in memory only. Nothing is saved to the server or GitHub.",
+        )
+
+    using_upload = data_mode == "Upload CSV (Analyze Online)"
     if data_mode == "Simulated Demo Data":
         using_demo = True
-    elif data_mode == "Local Collected Logs (reports/)":
+    elif data_mode == "Local Collected Logs":
+        using_demo = False
+    elif using_upload:
         using_demo = False
     else:
         using_demo = not has_local_events
 
     auto_refresh = st.checkbox(
         "Auto-refresh every 5 seconds",
-        value=not using_demo,
+        value=(not using_demo and not using_upload),
     )
     if auto_refresh:
         st_autorefresh(interval=5 * 1000, key="soc_dashboard_refresh")
@@ -209,11 +250,15 @@ with st.sidebar:
 # LOAD DATA
 # ============================================================
 
-events_file = sample_events_file if using_demo else local_events_file
-alerts_file = sample_alerts_file if using_demo else local_alerts_file
+upload_error = None
+if using_upload:
+    events_df, alerts_df, upload_error = analyze_uploaded_csv(uploaded_csv_file)
+else:
+    events_file = sample_events_file if using_demo else local_events_file
+    alerts_file = sample_alerts_file if using_demo else local_alerts_file
 
-events_df = prepare_events_dataframe(load_csv_safely(events_file))
-alerts_df = prepare_alerts_dataframe(load_csv_safely(alerts_file))
+    events_df = prepare_events_dataframe(load_csv_safely(events_file))
+    alerts_df = prepare_alerts_dataframe(load_csv_safely(alerts_file))
 
 
 # ============================================================
@@ -221,11 +266,13 @@ alerts_df = prepare_alerts_dataframe(load_csv_safely(alerts_file))
 # ============================================================
 
 st.title("🛡️ Windows Login Security Detector")
-source_badge = (
-    "Simulated Demo Data (Cloud / Preview Mode)"
-    if using_demo
-    else "Local Collected Windows Security Logs"
-)
+if using_upload:
+    source_badge = "Uploaded CSV (In-Memory Analysis)"
+elif using_demo:
+    source_badge = "Simulated Demo Data (Cloud / Preview Mode)"
+else:
+    source_badge = "Local Collected Windows Security Logs"
+
 st.markdown(
     '<div class="soc-banner">'
     f"<strong>SOC Monitoring Dashboard</strong> &nbsp;|&nbsp; "
@@ -234,11 +281,19 @@ st.markdown(
     "</div>",
     unsafe_allow_html=True,
 )
-if using_demo:
+if using_upload:
+    if upload_error:
+        st.warning(upload_error)
+    elif uploaded_csv_file is None:
+        st.info(
+            "Select a `live_events.csv` file in the **SOC Controls** sidebar to analyze your "
+            "Windows Security events online (processed in memory only)."
+        )
+elif using_demo:
     st.info(
         "Viewing **simulated demo events** so anyone can explore the dashboard immediately. "
-        "To monitor real Windows Security logs on your own PC, run `python -m src.live_collector` "
-        "in an Administrator PowerShell window."
+        "Switch **Data Source** to **Upload CSV (Analyze Online)** in the sidebar to analyze your own "
+        "collected `live_events.csv`, or run `python -m src.live_collector` locally on Windows."
     )
 
 
